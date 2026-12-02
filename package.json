@@ -2,7 +2,7 @@
   "name": "opencode-narrate",
   "version": "0.3.0",
   "private": true,
-  "description": "Local OpenCode plugin that directly reads each assistant reply aloud.",
+  "description": "OpenCode plugin that reads each assistant reply aloud through Edge TTS, with no second model call.",
   "type": "module",
   "license": "MIT",
   "author": "shohaull",
