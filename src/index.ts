@@ -4,6 +4,7 @@ import { resolveReply } from "./reply.ts"
 import { rewrite } from "./rewrite.ts"
 import { backendFor, listVoices, play } from "./speech.ts"
 import { toSpeech } from "./text.ts"
+import { COMMANDS, parseArgs, type CommandHost } from "./commands.ts"
 import type { Options, Settings } from "./types.ts"
 
 export type { Options } from "./types.ts"
@@ -18,6 +19,8 @@ type Persisted = { enabled?: boolean; mode?: string }
  * Flow: `experimental.idle` fires when a session goes idle -> read the last
  * assistant message -> rewrite it for speech with the current mode -> synthesize
  * with the active backend -> play, one clip at a time.
+ *
+ * Commands are declared in ./commands.ts and wired to this session's state here.
  */
 export default Plugin.define({
   id: "opencode-narrate",
@@ -47,7 +50,8 @@ export default Plugin.define({
       await ctx.storage.set(STATE_KEY, { enabled, mode: settings.mode, ...patch }).catch(() => {})
     }
 
-    const speak = async (text: string) => {
+    /** Synthesize and play. Queued through play() so clips never overlap. */
+    const speakText = async (text: string) => {
       const spoken = toSpeech(text)
       if (!spoken) return
       const backend = backendFor(settings)
@@ -59,17 +63,19 @@ export default Plugin.define({
       }
     }
 
-    const speakReply = async (sessionID: string) => {
+    /** Rewrite the last reply for the active mode and speak it. Returns what was spoken. */
+    const narrate = async (sessionID: string, force = false): Promise<string | undefined> => {
       const reply = await resolveReply(ctx, sessionID)
-      if (!reply) return
-      if (lastSpoken.get(sessionID) === reply.text) return
+      if (!reply) return undefined
+      if (!force && lastSpoken.get(sessionID) === reply.text) return undefined
       lastSpoken.set(sessionID, reply.text)
 
       const mode = settings.modes[settings.mode] ?? settings.modes.summary!
       const spoken = await rewrite(ctx, reply, mode, settings, log)
-      if (!spoken) return
+      if (!spoken) return undefined
       log("speak", { sessionID, chars: spoken.length, mode: settings.mode })
-      await speak(spoken)
+      await speakText(spoken)
+      return spoken
     }
 
     // One pipeline per session, so overlapping idle events cannot double-speak.
@@ -87,101 +93,51 @@ export default Plugin.define({
 
     await ctx.session.hook("experimental.idle", ({ sessionID }) => {
       if (!enabled) return
-      enqueue(sessionID, () => speakReply(sessionID))
+      enqueue(sessionID, async () => void (await narrate(sessionID)))
+    })
+
+    const hostFor = (sessionID: string): CommandHost => ({
+      sessionID,
+      settings: () => settings,
+      setMode: async (mode) => {
+        settings = resolveSettings(options, { mode })
+        await persist({})
+      },
+      setEnabled: async (next) => {
+        enabled = next
+        await persist({})
+      },
+      speak: speakText,
+      repeat: (id) => narrate(id, true),
+      voices: () => listVoices(settings),
     })
 
     await ctx.command.transform((editor) => {
-      editor.add({
-        name: "tts-on",
-        description: "Enable automatic narration of replies",
-        execute: async ({ sessionID }) => {
-          enabled = true
-          await persist({})
-          await ctx.session.synthetic({ sessionID, text: "Narration on." })
-        },
-      })
-
-      editor.add({
-        name: "tts-off",
-        description: "Disable automatic narration of replies",
-        execute: async ({ sessionID }) => {
-          enabled = false
-          await persist({})
-          await ctx.session.synthetic({ sessionID, text: "Narration off." })
-        },
-      })
-
-      editor.add({
-        name: "tts-mode",
-        description: "Switch narration mode. Use /tts-mode with no argument to list modes",
-        execute: async ({ sessionID, prompt }) => {
-          const requested = prompt.text.trim().replace(/^\/tts-mode\s*/, "")
-          const names = Object.keys(settings.modes).sort()
-          if (!requested) {
-            await ctx.session.synthetic({
-              sessionID,
-              text: `Narration mode is ${settings.mode}. Available: ${names.join(", ")}.`,
-            })
-            return
-          }
-          if (!(requested in settings.modes)) {
-            await ctx.session.synthetic({
-              sessionID,
-              text: `Unknown narration mode ${requested}. Available: ${names.join(", ")}.`,
-            })
-            return
-          }
-          settings = resolveSettings(options, { mode: requested })
-          await persist({})
-          await ctx.session.synthetic({ sessionID, text: `Narration mode set to ${requested}.` })
-        },
-      })
-
-      editor.add({
-        name: "tts-speak",
-        description: "Speak the given text aloud now",
-        execute: async ({ sessionID, prompt }) => {
-          const text = prompt.text.trim().replace(/^\/tts-speak\s*/, "")
-          if (!text) return
-          await speak(text).catch((error) => warnOnce("speak-text", "speech failed", String(error)))
-          await ctx.session.synthetic({ sessionID, text: "" })
-        },
-      })
-
-      editor.add({
-        name: "tts-repeat",
-        description: "Speak the last reply again",
-        execute: async ({ sessionID }) => {
-          lastSpoken.delete(sessionID)
-          enqueue(sessionID, () => speakReply(sessionID))
-        },
-      })
-
-      editor.add({
-        name: "tts-voices",
-        description: "List voices the active backend exposes",
-        execute: async ({ sessionID }) => {
-          const voices = await listVoices(settings).catch(() => [])
-          const active = settings.voice
-          const sample = voices.slice(0, 40)
-          await ctx.session.synthetic({
-            sessionID,
-            text: voices.length === 0
-              ? `${settings.backend} does not list voices. Active voice is ${active}.`
-              : `Active voice is ${active}. Voices: ${sample.join(", ")}${voices.length > sample.length ? `, and ${voices.length - sample.length} more` : ""}.`,
-          })
-        },
-      })
-
-      editor.add({
-        name: "tts-test",
-        description: "Speak a short sample through the active backend",
-        execute: async ({ sessionID }) => {
-          const sample = `Narration test. Backend ${settings.backend}, voice ${settings.voice}, mode ${settings.mode}.`
-          await speak(sample).catch((error) => warnOnce("speak-test", "speech test failed", String(error)))
-          await ctx.session.synthetic({ sessionID, text: "" })
-        },
-      })
+      for (const command of COMMANDS) {
+        editor.add({
+          name: command.name,
+          description: command.description,
+          execute: async ({ sessionID, prompt }) => {
+            const host = hostFor(sessionID)
+            let result
+            try {
+              result = await command.run(parseArgs(prompt.text), host)
+            } catch (error) {
+              const detail = error instanceof Error ? error.message : String(error)
+              warnOnce(`${command.name}:${detail}`, `${command.name} failed`, detail)
+              await ctx.session.synthetic({ sessionID, text: `${command.name} failed: ${detail}`, description: "narrate" })
+              return
+            }
+            // Feedback goes to the user, never into a model turn. Empty text would
+            // admit a blank message, so show the command name when there is nothing to say.
+            if (result.message) {
+              await ctx.session.synthetic({ sessionID, text: result.message, description: "narrate" })
+            } else if (result.silent) {
+              await ctx.session.synthetic({ sessionID, text: `/${command.name} done.`, description: "narrate" })
+            }
+          },
+        })
+      }
     })
 
     log("ready", { backend: settings.backend, mode: settings.mode, voice: settings.voice })
