@@ -115,6 +115,17 @@ expect(
   JSON.stringify(failed),
 )
 
+console.log("chunking sends the first sentence alone")
+const { toChunks } = await import("../src/chunk.ts")
+const two = toChunks("First sentence here. Second one follows. Third one ends it.")
+expect("splits into two chunks", two.length === 2, JSON.stringify(two.map((c) => c.length)))
+expect("first chunk is the first sentence", two[0] === "First sentence here.", JSON.stringify(two[0]))
+expect("second chunk carries the rest", two[1] === "Second one follows. Third one ends it.", JSON.stringify(two[1]))
+expect("one sentence stays whole", toChunks("Just one sentence.").length === 1, "expected 1 chunk")
+expect("empty text yields no chunks", toChunks("").length === 0, "expected 0 chunks")
+const longOne = toChunks(`${"word ".repeat(200)} end.`)
+expect("a long single sentence still fans out to two", longOne.length === 2, `got ${longOne.length}`)
+
 await cleanup?.()
 
 if (failures.length > 0) {

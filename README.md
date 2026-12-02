@@ -1,6 +1,8 @@
 # opencode-narrate
 
-An OpenCode plugin that reads each assistant reply aloud. A narrator tells you the version of the story worth hearing, not the raw transcript, so replies are rewritten into spoken prose first. Reading markdown, diffs, and file paths verbatim sounds terrible.
+An OpenCode plugin that reads each assistant reply aloud.
+
+By default it speaks the reply itself, cleaned of markdown and code, with no model call in the way. That is the fast path: the text goes straight to the speech backend, so the only delay is synthesis. Optional modes rewrite the reply into tighter spoken prose through a second model, which sounds better and costs about a second more.
 
 Built for OpenCode v2 (`@opencode/plugin`, `Plugin.define` plus `setup(ctx)`).
 
@@ -29,7 +31,6 @@ Add it to `~/.config/opencode/opencode.jsonc`:
     {
       "package": "file:///home/YOU/.config/opencode/plugins/narrate",
       "options": {
-        "mode": "summary",
         "voice": "en-US-AvaNeural"
       }
     }
@@ -54,9 +55,11 @@ I fixed the login bug in `src/auth.ts` and added a regression test.
 Next: run `npm test`, then deploy.
 ```
 
-`summary` mode speaks something like: "Fixed the login bug and added a regression test. Next, run the tests and deploy."
+In the default `read` mode you hear the reply itself: "Result. I fixed the login bug in auth dot t s and added a regression test. Next, run npm test, then deploy."
 
-Code blocks, diffs, file paths, and tables never reach the voice. Paths collapse to the filename, links become "link", and code blocks become "code block omitted".
+`summary` mode speaks something tighter instead: "Fixed the login bug and added a regression test. Next, run the tests and deploy."
+
+Either way, code blocks, diffs, file paths, and tables never reach the voice. Paths collapse to the filename, links become "link", and fenced blocks become "code block omitted".
 
 ## Using the commands
 
@@ -71,19 +74,43 @@ Each command answers with one short message in the session, so you can see it ra
 
 ## Modes
 
-A mode is a prompt plus a character cap. Three ship built in.
+A mode decides whether a model rewrites the reply before it is spoken, and how long the result may be.
 
-| Mode | What you hear |
+| Mode | Model call | What you hear |
+| --- | --- | --- |
+| `read` (default) | No | The reply as written, with markdown, code, and paths reduced to speech |
+| `summary` | Yes | Two or three sentences with the decisions, facts, and next action |
+| `full` | Yes | The whole reply, with code and paths replaced by short spoken phrases |
+| `brief` | Yes | One sentence with the main outcome |
+
+`read` is the default because it is fast. The reply goes to the speech backend the moment it lands, with no round trip to a model first.
+
+```sh
+/tts-mode read      # fastest, speaks the reply itself
+/tts-mode summary   # one model call, tighter prose
+```
+
+Run `/tts-mode` with no argument to list what is available.
+
+### Speed
+
+Measured on this machine against edge-tts, time from a finished reply to the first word of audio:
+
+| Path | Time to first audio |
 | --- | --- |
-| `summary` (default) | Two or three sentences with the decisions, facts, and next action |
-| `full` | The whole reply, with code and paths replaced by short spoken phrases |
-| `brief` | One sentence with the main outcome |
+| `read` mode, first sentence played while the rest synthesizes | ~1.3 s |
+| `read` mode, whole reply in one request | ~1.6 s |
+| `summary` mode | adds one model round trip |
 
-Switch at runtime with `/tts-mode <name>`. Run `/tts-mode` with no argument to list them.
+Nearly all of that second is the edge-tts service itself: a request costs about 1.3 s before it returns any audio, and that cost barely changes with the length of the text. A 7-character request and a 300-character request both take about 1.3 s. The plugin therefore sends the first sentence alone and the remainder as a second request in parallel, then plays them in order, so sound starts after one request instead of all of them.
+
+A local speech engine is the only way to go faster. `narrate` will use one if you point a backend at it.
 
 ### Custom modes
 
 Add your own under `options.modes`. Each key becomes a `/tts-mode` target. A key that matches a built-in replaces it and keeps that mode's `maxChars` unless you set one.
+
+Set `"raw": true` to make a mode skip the model entirely and speak the reply as written. A raw mode ignores `prompt`.
 
 ```jsonc
 {
@@ -97,6 +124,10 @@ Add your own under `options.modes`. Each key becomes a `/tts-mode` target. A key
       },
       "risks": {
         "prompt": "Speak only the risks and broken assumptions the developer must fix. Say there is nothing to flag if there is not."
+      },
+      "terse": {
+        "raw": true,
+        "maxChars": 400
       }
     }
   }
@@ -158,7 +189,7 @@ Any server that implements `POST /v1/audio/speech`: OpenAI, LocalAI, openedai-sp
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | Start with automatic narration on |
-| `mode` | `"summary"` | Mode name from the resolved mode table |
+| `mode` | `"read"` | Mode name from the resolved mode table |
 | `model` | session model | Summarizer as `"providerID/modelID"` |
 | `backend` | `"edge-tts"` | `"edge-tts"` or `"openai"` |
 | `voice` | `"en-US-AvaNeural"` | Voice for the active backend |
@@ -180,8 +211,8 @@ Any server that implements `POST /v1/audio/speech`: OpenAI, LocalAI, openedai-sp
 
 1. `ctx.session.hook("experimental.idle")` fires when a session finishes a reply.
 2. The last assistant message is read with `ctx.session.context`.
-3. `ctx.experimental.generate.text` rewrites it with the active mode's prompt, using `model` or the session's own model.
-4. The active backend writes an audio file, which plays one clip at a time.
+3. The text is cleaned of markdown, code, and paths. A `raw` mode stops here; a prompt mode sends it through `ctx.experimental.generate.text` first, using `model` or the session's own model.
+4. The text is split into two chunks, the first sentence and the rest. Both are synthesized in parallel and played in order, so sound starts after one request instead of after all of them.
 
 If the rewriter fails, the reply is spoken truncated rather than dropped. If speech fails, the plugin logs one line and stays silent instead of interrupting your session.
 
@@ -206,9 +237,11 @@ Set `debug` to `true` and check the OpenCode log.
 npm install
 npm run typecheck   # tsc --noEmit
 npm run check       # drives every command handler and asserts what the user sees
+npm run bench       # proves the default mode makes no model call, and times text cleanup
+npm run latency     # times time-to-first-audio against the live speech backend
 ```
 
-`npm run check` runs without OpenCode: it builds a minimal host, registers the commands, and fails if any command answers with an empty or missing message.
+`npm run check` runs without OpenCode: it builds a minimal host, registers the commands, and fails if any command answers with an empty or missing message. `npm run latency` needs the edge-tts environment, so it is the one to run after changing the speech path.
 
 ## License
 

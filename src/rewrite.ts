@@ -3,21 +3,30 @@ import type { Plugin as PluginNs } from "@opencode/plugin"
 type Context = Parameters<typeof PluginNs.define>["0"]["setup"] extends (context: infer C) => unknown ? C : never
 
 import { toSpeech, truncate } from "./text.ts"
-import type { Reply, Settings } from "./types.ts"
+import type { Reply, ResolvedMode, Settings } from "./types.ts"
 
 /**
- * Rewrite a reply into spoken text with the configured model. Falls back to a
- * truncated raw reply, so a broken model degrades to speech instead of silence.
+ * Turn a reply into speakable text.
+ *
+ * A raw mode returns the reply as written, with no model call, so the only cost
+ * between the reply landing and audio starting is local text cleanup. A prompt
+ * mode pays one model round trip and falls back to the raw reply when it fails.
  */
 export async function rewrite(
   ctx: Context,
   reply: Reply,
-  mode: { readonly prompt: string; readonly maxChars: number },
+  mode: ResolvedMode,
   settings: Settings,
   log: (message: string, detail?: unknown) => void,
 ): Promise<string> {
   const raw = toSpeech(reply.text)
   if (!raw) return ""
+
+  // Fast path: nothing leaves the machine before synthesis.
+  if (mode.raw) {
+    log("rewrite.raw", { chars: raw.length })
+    return truncate(raw, mode.maxChars)
+  }
 
   const model = settings.model ?? reply.model
   if (!model) {

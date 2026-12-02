@@ -1,6 +1,6 @@
 {
   "name": "opencode-narrate",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Local OpenCode plugin that speaks each assistant reply aloud, rewritten into natural speech by a configurable model.",
   "type": "module",
@@ -19,7 +19,9 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "check": "node --experimental-strip-types script/probe-commands.ts"
+    "check": "node --experimental-strip-types script/probe-commands.ts",
+    "bench": "node --experimental-strip-types script/bench.ts",
+    "latency": "node --experimental-strip-types script/latency.ts"
   },
   "dependencies": {
     "@opencode/plugin": "^2.4.3"

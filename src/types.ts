@@ -27,9 +27,22 @@ export type Options = {
 
 export type BackendName = "edge-tts" | "openai"
 
+/**
+ * A mode after defaults are applied. `raw` modes speak the reply as written and
+ * never touch a model, which is the fast path. Prompt modes pay one model call.
+ */
+export type ResolvedMode =
+  | { readonly raw: true; readonly maxChars: number }
+  | { readonly raw?: false; readonly prompt: string; readonly maxChars: number }
+
 export type ModeSpec = {
+  /**
+   * Set to speak the reply exactly as written, with no model call. Use this for
+   * the fast path: text goes straight to the speech backend.
+   */
+  raw?: true
   /** Prompt handed to the summarizer. Receives the raw reply text appended below it. */
-  prompt: string
+  prompt?: string
   /** Upper bound on characters sent to the speaker. Defaults to 1200. */
   maxChars?: number
 }
@@ -68,7 +81,7 @@ export type Settings = {
   readonly backend: BackendName
   readonly mode: string
   readonly model?: { providerID: string; modelID: string }
-  readonly modes: Readonly<Record<string, { readonly prompt: string; readonly maxChars: number }>>
+  readonly modes: Readonly<Record<string, ResolvedMode>>
   readonly voice: string
   readonly debug: boolean
   readonly player?: readonly string[]

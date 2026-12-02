@@ -1,8 +1,9 @@
 import { Plugin } from "@opencode/plugin"
-import { resolveSettings } from "./config.ts"
+import { DEFAULT_MODE, resolveSettings } from "./config.ts"
 import { resolveReply } from "./reply.ts"
 import { rewrite } from "./rewrite.ts"
-import { backendFor, listVoices, play } from "./speech.ts"
+import { listVoices, speakChunks } from "./speech.ts"
+import { toChunks } from "./chunk.ts"
 import { toSpeech } from "./text.ts"
 import { COMMANDS, parseArgs, type CommandHost } from "./commands.ts"
 import type { Options, Settings } from "./types.ts"
@@ -50,17 +51,14 @@ export default Plugin.define({
       await ctx.storage.set(STATE_KEY, { enabled, mode: settings.mode, ...patch }).catch(() => {})
     }
 
-    /** Synthesize and play. Queued through play() so clips never overlap. */
+    /**
+     * Speak text now. Sentences are synthesized in parallel and played in order,
+     * so sound starts after one connection instead of after all of them.
+     */
     const speakText = async (text: string) => {
       const spoken = toSpeech(text)
       if (!spoken) return
-      const backend = backendFor(settings)
-      const file = await backend.synthesize(spoken, settings)
-      try {
-        await play(file, settings)
-      } finally {
-        await backend.cleanup(file)
-      }
+      await speakChunks(toChunks(spoken), settings)
     }
 
     /** Rewrite the last reply for the active mode and speak it. Returns what was spoken. */
@@ -70,7 +68,7 @@ export default Plugin.define({
       if (!force && lastSpoken.get(sessionID) === reply.text) return undefined
       lastSpoken.set(sessionID, reply.text)
 
-      const mode = settings.modes[settings.mode] ?? settings.modes.summary!
+      const mode = settings.modes[settings.mode] ?? settings.modes[DEFAULT_MODE]!
       const spoken = await rewrite(ctx, reply, mode, settings, log)
       if (!spoken) return undefined
       log("speak", { sessionID, chars: spoken.length, mode: settings.mode })

@@ -198,6 +198,62 @@ export function play(file: string, settings: Settings): Promise<void> {
   return result
 }
 
+/**
+ * Synthesize every chunk at once, then play them in order as each becomes ready.
+ *
+ * The first clip is ready after one connection's delay instead of after all of
+ * them, so sound starts early. Playback is still serial, so the clip order and
+ * the text order agree and nothing overlaps.
+ */
+export async function speakChunks(
+  chunks: readonly string[],
+  settings: Settings,
+  onStart?: () => void,
+): Promise<void> {
+  if (chunks.length === 0) return
+  const backend = backendFor(settings)
+
+  if (chunks.length === 1) {
+    const file = await backend.synthesize(chunks[0]!, settings)
+    try {
+      onStart?.()
+      await play(file, settings)
+    } finally {
+      await backend.cleanup(file)
+    }
+    return
+  }
+
+  // Start every chunk now, then play them in order. Awaiting each `files[i]`
+  // inside the loop means playback begins as soon as chunk 0 lands, while the
+  // rest are still in flight.
+  const files = chunks.map((chunk) => backend.synthesize(chunk, settings))
+  // A rejected chunk must not surface as an unhandled rejection while we wait.
+  files.forEach((file) => file.catch(() => {}))
+  let started = false
+  try {
+    for (const file of files) {
+      let path: string
+      try {
+        path = await file
+      } catch {
+        continue
+      }
+      if (!started) {
+        started = true
+        onStart?.()
+      }
+      await play(path, settings)
+    }
+  } finally {
+    const paths = await Promise.allSettled(files)
+    await Promise.all(
+      paths.map((result) => (result.status === "fulfilled" ? backend.cleanup(result.value) : Promise.resolve())),
+    )
+  }
+  if (!started) throw new Error("every chunk failed to synthesize")
+}
+
 /** List voices the active backend exposes, for /tts-voices. */
 export async function listVoices(settings: Settings): Promise<string[]> {
   if (settings.backend === "openai") return []

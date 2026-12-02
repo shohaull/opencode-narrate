@@ -1,4 +1,4 @@
-import type { BackendName, ModeSpec, Options, Settings } from "./types.ts"
+import type { BackendName, ModeSpec, Options, ResolvedMode, Settings } from "./types.ts"
 
 export const DEFAULT_VOICE = "en-US-AvaNeural"
 export const DEFAULT_OPENAI_BASE_URL = "http://localhost:20128/v1"
@@ -9,6 +9,10 @@ export const DEFAULT_MAX_CHARS = 1200
  * so overriding "summary" means supplying a complete prompt.
  */
 export const BUILTIN_MODES: Record<string, ModeSpec> = {
+  read: {
+    raw: true,
+    maxChars: DEFAULT_MAX_CHARS,
+  },
   summary: {
     prompt: [
       "Rewrite the assistant reply below as spoken audio for a developer who just stepped away from the screen.",
@@ -52,21 +56,27 @@ export function parseModel(value: string | undefined) {
 }
 
 function resolveModes(modes: Options["modes"]): Settings["modes"] {
-  const resolved: Record<string, Required<ModeSpec>> = {}
-  for (const [name, spec] of Object.entries(BUILTIN_MODES)) {
-    resolved[name] = { prompt: spec.prompt, maxChars: spec.maxChars ?? DEFAULT_MAX_CHARS }
-  }
-  for (const [name, spec] of Object.entries(modes ?? {})) {
-    if (typeof spec?.prompt !== "string" || spec.prompt.trim() === "") continue
-    resolved[name] = {
-      prompt: spec.prompt.trim(),
-      maxChars: typeof spec.maxChars === "number" && spec.maxChars > 0
-        ? spec.maxChars
-        : resolved[name]?.maxChars ?? DEFAULT_MAX_CHARS,
+  const resolved: Record<string, ResolvedMode> = {}
+  const add = (name: string, spec: ModeSpec) => {
+    const previous = resolved[name]?.maxChars
+    const maxChars = typeof spec.maxChars === "number" && spec.maxChars > 0
+      ? spec.maxChars
+      : previous ?? DEFAULT_MAX_CHARS
+    if (spec.raw === true) {
+      resolved[name] = { raw: true, maxChars }
+      return
     }
+    const prompt = typeof spec.prompt === "string" ? spec.prompt.trim() : ""
+    if (!prompt) return
+    resolved[name] = { prompt, maxChars }
   }
+  for (const [name, spec] of Object.entries(BUILTIN_MODES)) add(name, spec)
+  for (const [name, spec] of Object.entries(modes ?? {})) if (spec) add(name, spec)
   return resolved
 }
+
+/** The mode named in options, or the fast built-in. */
+export const DEFAULT_MODE = "read"
 
 /**
  * Turn user options into Settings. One place decides every default, so the
@@ -74,8 +84,8 @@ function resolveModes(modes: Options["modes"]): Settings["modes"] {
  */
 export function resolveSettings(options: Options, state: { mode?: string } = {}): Settings {
   const modes = resolveModes(options.modes)
-  const requestedMode = state.mode ?? asString(options.mode) ?? "summary"
-  const mode = requestedMode in modes ? requestedMode : "summary"
+  const requestedMode = state.mode ?? asString(options.mode) ?? DEFAULT_MODE
+  const mode = requestedMode in modes ? requestedMode : DEFAULT_MODE
   const backend = isBackend(options.backend) ? options.backend : "edge-tts"
 
   const apiKeyEnv = asString(options.openai?.apiKeyEnv)
