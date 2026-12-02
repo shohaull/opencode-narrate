@@ -1,6 +1,6 @@
 {
   "name": "opencode-narrate",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "OpenCode plugin that speaks each assistant reply aloud, rewritten into natural speech by a configurable model.",
   "type": "module",
   "license": "MIT",
