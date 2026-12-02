@@ -1,0 +1,33 @@
+{
+  "name": "opencode-narrate",
+  "version": "0.1.0",
+  "description": "OpenCode plugin that speaks each assistant reply aloud, rewritten into natural speech by a configurable model.",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "plugin",
+    "tts",
+    "text-to-speech",
+    "edge-tts",
+    "speech"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.9",
+    "typescript": "^5.8.2"
+  }
+}
