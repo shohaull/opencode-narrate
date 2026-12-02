@@ -2,8 +2,7 @@ import { Plugin } from "@opencode/plugin"
 import { DEFAULT_MODE, resolveSettings } from "./config.ts"
 import { resolveReply } from "./reply.ts"
 import { rewrite } from "./rewrite.ts"
-import { listVoices, speakChunks } from "./speech.ts"
-import { toChunks } from "./chunk.ts"
+import { disposeSpeech, listVoices, speak, warmSpeech } from "./speech.ts"
 import { toSpeech } from "./text.ts"
 import { COMMANDS, parseArgs, type CommandHost } from "./commands.ts"
 import type { Options, Settings } from "./types.ts"
@@ -51,14 +50,11 @@ export default Plugin.define({
       await ctx.storage.set(STATE_KEY, { enabled, mode: settings.mode, ...patch }).catch(() => {})
     }
 
-    /**
-     * Speak text now. Sentences are synthesized in parallel and played in order,
-     * so sound starts after one connection instead of after all of them.
-     */
+    /** Clean arbitrary text and play it through the active backend. */
     const speakText = async (text: string) => {
       const spoken = toSpeech(text)
       if (!spoken) return
-      await speakChunks(toChunks(spoken), settings)
+      await speak(spoken, settings)
     }
 
     /** Rewrite the last reply for the active mode and speak it. Returns what was spoken. */
@@ -72,7 +68,7 @@ export default Plugin.define({
       const spoken = await rewrite(ctx, reply, mode, settings, log)
       if (!spoken) return undefined
       log("speak", { sessionID, chars: spoken.length, mode: settings.mode })
-      await speakText(spoken)
+      await speak(spoken, settings)
       return spoken
     }
 
@@ -103,6 +99,7 @@ export default Plugin.define({
       },
       setEnabled: async (next) => {
         enabled = next
+        if (enabled) void warmSpeech(settings)
         await persist({})
       },
       speak: speakText,
@@ -138,8 +135,25 @@ export default Plugin.define({
       }
     })
 
+    const abort = new AbortController()
+    if (enabled) void warmSpeech(settings)
+
+    // Warm the WebSocket when a reply begins streaming so the TLS/WS handshake
+    // finishes while the model is still generating text.
+    void (async () => {
+      try {
+        for await (const event of ctx.event.subscribe({ types: ["session.text.started"], signal: abort.signal })) {
+          if (enabled && event.type === "session.text.started") void warmSpeech(settings)
+        }
+      } catch {
+        // Stream ends when the plugin unloads.
+      }
+    })()
+
     log("ready", { backend: settings.backend, mode: settings.mode, voice: settings.voice })
     return () => {
+      abort.abort()
+      disposeSpeech()
       running.clear()
       lastSpoken.clear()
     }

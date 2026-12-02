@@ -3,14 +3,13 @@
  *
  *   node --experimental-strip-types script/latency.ts
  *
- * "Time to first audio" is the number that decides whether this feels instant.
- * speakChunks reports that moment through onStart, so this measures the same
- * code path the plugin runs rather than a copy of it.
+ * Pre-warms the persistent edge-tts worker (just like OpenCode does on boot and
+ * on `session.text.started`), then measures time to first audio chunk and total
+ * synthesis+playback handoff across 5 runs.
  */
 import { toSpeech } from "../src/text.ts"
-import { toChunks } from "../src/chunk.ts"
 import { resolveSettings } from "../src/config.ts"
-import { speakChunks } from "../src/speech.ts"
+import { disposeSpeech, speak, warmSpeech } from "../src/speech.ts"
 import { rewrite } from "../src/rewrite.ts"
 
 const REPLY = `## Result
@@ -23,11 +22,6 @@ Next: run \`npm test\`, then deploy.`
 
 const settings = resolveSettings({})
 const mode = settings.modes[settings.mode]!
-const spoken = toSpeech(REPLY)
-const chunks = toChunks(spoken)
-
-console.log(`mode=${settings.mode} raw=${mode.raw === true} chars=${spoken.length} chunks=${chunks.length}`)
-console.log(`chunk sizes: ${chunks.map((c) => c.length).join(", ")}`)
 
 let modelCalls = 0
 const ctx = {
@@ -42,25 +36,34 @@ const ctx = {
 } as never
 const reply = { sessionID: "bench", text: REPLY }
 
-// Real settings, only the player swapped for a no-op so no audio device is needed.
+// Real settings, only the player swapped for a no-op so no audio device blocks the loop.
 const silent = { ...settings, player: ["true"] as readonly string[] }
 
+// Warm the worker + first WebSocket just like setup() / session.text.started does.
+await warmSpeech(silent)
+await new Promise((r) => setTimeout(r, 1500))
+
 const rows: Array<{ first: number; total: number }> = []
-for (let i = 0; i < 3; i += 1) {
+for (let i = 0; i < 5; i += 1) {
   const start = performance.now()
   let first = 0
   const text = await rewrite(ctx, reply, mode, settings, () => {})
-  await speakChunks(toChunks(text), silent, () => {
+  await speak(text, silent, () => {
     if (!first) first = performance.now() - start
   })
   rows.push({ first: first || performance.now() - start, total: performance.now() - start })
+  // Brief pause so background pre-warm for the next turn finishes, just like between turns.
+  await new Promise((r) => setTimeout(r, 1000))
 }
 
 for (const row of rows) {
   console.log(`first audio ${row.first.toFixed(0)} ms | finished ${row.total.toFixed(0)} ms`)
 }
 const median = (xs: number[]) => xs.slice().sort((a, b) => a - b)[Math.floor(xs.length / 2)]!
-console.log(`\nmedian time to first audio: ${median(rows.map((r) => r.first)).toFixed(0)} ms`)
+console.log(`\nmode=${settings.mode} chars=${toSpeech(REPLY).length}`)
+console.log(`median time to first audio: ${median(rows.map((r) => r.first)).toFixed(0)} ms`)
+
+disposeSpeech()
 
 if (modelCalls !== 0) {
   console.error(`FAIL fast mode made ${modelCalls} model calls`)

@@ -94,17 +94,17 @@ Run `/tts-mode` with no argument to list what is available.
 
 ### Speed
 
-Measured on this machine against edge-tts, time from a finished reply to the first word of audio:
+Measured on this machine against edge-tts, time from a finished reply to the first audio frame:
 
 | Path | Time to first audio |
 | --- | --- |
-| `read` mode, first sentence played while the rest synthesizes | ~1.3 s |
-| `read` mode, whole reply in one request | ~1.6 s |
+| `read` mode, persistent worker + pre-warmed WebSocket + streaming player | ~200-230 ms |
+| `read` mode, cold CLI process per chunk | ~1.3 s |
 | `summary` mode | adds one model round trip |
 
-Nearly all of that second is the edge-tts service itself: a request costs about 1.3 s before it returns any audio, and that cost barely changes with the length of the text. A 7-character request and a 300-character request both take about 1.3 s. The plugin therefore sends the first sentence alone and the remainder as a second request in parallel, then plays them in order, so sound starts after one request instead of all of them.
+The plugin keeps one Python `edge_tts` worker (`src/edge_worker.py`) alive across turns, pre-warms a WebSocket whenever a reply starts streaming (`session.text.started`), and pipes MP3 frames directly into `ffplay`/`mpv`/`mpg123` as they arrive. Playback starts on the first frame instead of waiting for Python startup, TLS/WebSocket setup, or the full MP3 file.
 
-A local speech engine is the only way to go faster. `narrate` will use one if you point a backend at it.
+Players that cannot stream MP3 on stdin (`afplay`, `paplay`, `aplay`, or a custom `player` override) fall back to a temp file, while OpenAI-compatible endpoints and standalone `edge-tts` binaries split into two parallel requests so the first sentence starts early.
 
 ### Custom modes
 
@@ -209,10 +209,10 @@ Any server that implements `POST /v1/audio/speech`: OpenAI, LocalAI, openedai-sp
 
 ## How it works
 
-1. `ctx.session.hook("experimental.idle")` fires when a session finishes a reply.
-2. The last assistant message is read with `ctx.session.context`.
+1. `session.text.started` pre-warms the edge-tts WebSocket while the model is still generating.
+2. `ctx.session.hook("experimental.idle")` fires when the reply finishes and reads the last assistant message with `ctx.session.context`.
 3. The text is cleaned of markdown, code, and paths. A `raw` mode stops here; a prompt mode sends it through `ctx.experimental.generate.text` first, using `model` or the session's own model.
-4. The text is split into two chunks, the first sentence and the rest. Both are synthesized in parallel and played in order, so sound starts after one request instead of after all of them.
+4. The active backend streams MP3 frames directly into the player (or writes a temp file for non-streaming players), one clip at a time.
 
 If the rewriter fails, the reply is spoken truncated rather than dropped. If speech fails, the plugin logs one line and stays silent instead of interrupting your session.
 
