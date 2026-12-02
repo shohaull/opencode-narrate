@@ -276,9 +276,8 @@ async function synthesizeEdge(text: string, settings: Settings): Promise<string>
   }
 }
 
-/** Find an audio player. Config override wins, then platform defaults. */
-async function resolvePlayer(settings: Settings): Promise<readonly string[]> {
-  if (settings.player) return settings.player
+/** Find a platform audio player. */
+async function resolvePlayer(): Promise<readonly string[]> {
   const candidates: Array<readonly [string[], string]> = process.platform === "darwin"
     ? [
         [["/usr/bin/afplay"], ""],
@@ -326,7 +325,7 @@ let playerCache: readonly string[] | undefined
 
 async function playerFor(settings: Settings): Promise<readonly string[]> {
   if (settings.player) return settings.player
-  return playerCache ?? (playerCache = await resolvePlayer(settings))
+  return playerCache ?? (playerCache = await resolvePlayer())
 }
 
 async function playFile(player: readonly string[], file: string): Promise<void> {
