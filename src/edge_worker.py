@@ -92,11 +92,8 @@ class Worker:
             if old is not None:
                 await old.close()
             ws = await self.open_ws()
-            if self.warm_ws is None:
-                self.warm_ws = ws
-                self.warm_at = time.monotonic()
-            else:
-                await ws.close()
+            self.warm_ws = ws
+            self.warm_at = time.monotonic()
         except Exception:
             pass
         finally:
@@ -104,11 +101,10 @@ class Worker:
 
     async def take_ws(self) -> tuple[aiohttp.ClientWebSocketResponse, bool]:
         ws = self.warm_ws
-        age = time.monotonic() - self.warm_at
         self.warm_ws = None
-        if ws is not None and not ws.closed and age < WARM_TTL:
-            return ws, True
         if ws is not None:
+            if not ws.closed and (time.monotonic() - self.warm_at) < WARM_TTL:
+                return ws, True
             await ws.close()
         return await self.open_ws(), False
 
@@ -184,7 +180,14 @@ class Worker:
 
 async def main() -> None:
     worker = Worker()
-    warm_task: Optional[asyncio.Task] = asyncio.create_task(worker.warm())
+    warm_task: Optional[asyncio.Task] = None
+
+    def warm_next() -> None:
+        nonlocal warm_task
+        if warm_task is None or warm_task.done():
+            warm_task = asyncio.create_task(worker.warm())
+
+    warm_next()
     emit({"ready": True})
 
     loop = asyncio.get_running_loop()
@@ -199,8 +202,7 @@ async def main() -> None:
             msg = json.loads(line)
             op = msg.get("op")
             if op == "warm":
-                if warm_task is None or warm_task.done():
-                    warm_task = asyncio.create_task(worker.warm())
+                warm_next()
             elif op == "synth":
                 await worker.synth(
                     str(msg["id"]),
@@ -211,8 +213,7 @@ async def main() -> None:
                     msg.get("pitch", "+0Hz"),
                 )
                 # Pre-warm the next connection while audio finishes playing.
-                if warm_task is None or warm_task.done():
-                    warm_task = asyncio.create_task(worker.warm())
+                warm_next()
     finally:
         await worker.close()
 
