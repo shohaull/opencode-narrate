@@ -2,7 +2,7 @@
 
 An OpenCode plugin that directly reads each completed assistant reply aloud.
 
-The plugin cleans markdown, code blocks, tables, links, and paths before it sends the reply to Edge TTS. It makes no second model call. Use the global [`sybau` skill](#better-tts-writing-with-sybau) when you want the model to write a response that sounds natural aloud.
+The plugin cleans markdown, code blocks, tables, links, and paths before it sends the reply to Edge TTS. It makes no second model call.
 
 Built for OpenCode v2. This is a local plugin, not an npm package.
 
@@ -48,12 +48,6 @@ Next: run `npm test`, then deploy.
 You hear: "Result. I fixed the login bug in auth dot t s and added a regression test. Next, run npm test, then deploy."
 
 Code blocks and tables are omitted. Paths collapse to their filename, links retain their label, and formatting becomes natural sentence pauses.
-
-## Better TTS writing with sybau
-
-The global `sybau` skill writes a concise response that sounds natural aloud. OpenCode only loads it when you invoke `@sybau` or say `sybau`. Say `sybau off` to return to ordinary output.
-
-`sybau` changes the model response. This plugin reads it without another model call.
 
 ## Commands
 
@@ -121,7 +115,7 @@ Set `debug` to `true` and inspect the OpenCode log.
 | No sound, no error | Install `ffplay` or set `player` to an installed player |
 | edge-tts install fails | Install `edge-tts` yourself and set `edge.command` to `["edge-tts"]` |
 | Wrong language or accent | Set `voice`, then run `/tts-voices` |
-| Replies are too long | Lower `maxChars` or invoke `@sybau` |
+| Replies are too long | Lower `maxChars` |
 | Commands are missing | Check the absolute `package` path in `opencode.jsonc` |
 
 ## Development
