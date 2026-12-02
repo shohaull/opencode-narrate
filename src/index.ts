@@ -28,7 +28,8 @@ export default Plugin.define({
     const options = (ctx.options ?? {}) as Options
     const persisted = ((await ctx.storage.get(STATE_KEY).catch(() => undefined)) ?? {}) as Persisted
 
-    let settings: Settings = resolveSettings(options, { mode: persisted.mode })
+    let chosenMode = persisted.mode
+    let settings: Settings = resolveSettings(options, { mode: chosenMode })
     let enabled = persisted.enabled ?? options.enabled ?? true
     const lastSpoken = new Map<string, string>()
     const logged = new Set<string>()
@@ -46,8 +47,11 @@ export default Plugin.define({
       console.error(`[narrate] ${message}`, detail ?? "")
     }
 
-    const persist = async (patch: Persisted) => {
-      await ctx.storage.set(STATE_KEY, { enabled, mode: settings.mode, ...patch }).catch(() => {})
+    // Only persist `mode` when /tts-mode explicitly selected one, so /tts-on and
+    // /tts-off do not freeze an old default mode across upgrades or config edits.
+    const persist = async () => {
+      const state: Persisted = chosenMode ? { enabled, mode: chosenMode } : { enabled }
+      await ctx.storage.set(STATE_KEY, state).catch(() => {})
     }
 
     /** Clean arbitrary text and play it through the active backend. */
@@ -94,13 +98,14 @@ export default Plugin.define({
       sessionID,
       settings: () => settings,
       setMode: async (mode) => {
+        chosenMode = mode
         settings = resolveSettings(options, { mode })
-        await persist({})
+        await persist()
       },
       setEnabled: async (next) => {
         enabled = next
         if (enabled) void warmSpeech(settings)
-        await persist({})
+        await persist()
       },
       speak: speakText,
       repeat: (id) => narrate(id, true),

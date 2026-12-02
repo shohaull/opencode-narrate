@@ -46,7 +46,7 @@ function makeHost(options: Record<string, unknown>) {
     event: { subscribe: async function* () {} },
   }
 
-  return { ctx, commands, calls }
+  return { ctx, commands, calls, storage }
 }
 
 const host = makeHost({ enabled: true, mode: "summary", backend: "openai", voice: "alloy" })
@@ -79,6 +79,13 @@ const run = async (name: string, text: string) => {
 }
 
 console.log("every command answers with a visible message")
+await run("tts-on", "")
+const afterOn = host.storage.get("state") as { enabled?: boolean; mode?: string } | undefined
+expect(
+  "tts-on does not freeze mode into storage",
+  afterOn?.enabled === true && afterOn?.mode === undefined,
+  JSON.stringify(afterOn),
+)
 for (const [name, text] of [
   ["tts-on", ""],
   ["tts-off", ""],
