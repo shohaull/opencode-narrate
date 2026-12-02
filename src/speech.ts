@@ -117,6 +117,11 @@ class EdgeWorker {
     this.pythonPath = pythonPath
   }
 
+  private rejectPending(error: Error): void {
+    for (const entry of this.pending.values()) entry.reject(error)
+    this.pending.clear()
+  }
+
   private ensureStarted(): Promise<void> {
     if (this.ready && this.proc && !this.proc.killed && this.proc.exitCode === null) {
       return this.ready
@@ -168,11 +173,9 @@ class EdgeWorker {
     })
 
     const failAll = (reason: string) => {
-      rejectReady(new Error(reason))
-      for (const [id, entry] of this.pending) {
-        this.pending.delete(id)
-        entry.reject(new Error(reason))
-      }
+      const error = new Error(reason)
+      rejectReady(error)
+      this.rejectPending(error)
       if (this.proc === proc) {
         this.proc = undefined
         this.ready = undefined
@@ -209,10 +212,7 @@ class EdgeWorker {
   }
 
   dispose(): void {
-    for (const [id, entry] of this.pending) {
-      this.pending.delete(id)
-      entry.reject(new Error("worker disposed"))
-    }
+    this.rejectPending(new Error("worker disposed"))
     if (this.proc) {
       this.proc.stdin?.end()
       this.proc.kill()
