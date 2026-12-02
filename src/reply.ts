@@ -2,8 +2,6 @@ import type { Plugin as PluginNs } from "@opencode/plugin"
 
 type Context = Parameters<typeof PluginNs.define>["0"]["setup"] extends (context: infer C) => unknown ? C : never
 
-import type { Reply } from "./types.ts"
-
 type Message = Awaited<ReturnType<Context["session"]["context"]>>[number]
 
 /**
@@ -27,10 +25,10 @@ export function messageText(message: Message | undefined): string {
 }
 
 /** Read the finished reply for a session, or undefined when there is nothing to say. */
-export async function resolveReply(ctx: Context, sessionID: string): Promise<Reply | undefined> {
+export async function resolveReply(ctx: Context, sessionID: string): Promise<string | undefined> {
   const messages = await ctx.session.context({ sessionID })
   const message = lastAssistant(messages)
   const text = messageText(message)
   if (!text.trim()) return undefined
-  return { sessionID, text }
+  return text
 }

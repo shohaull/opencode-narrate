@@ -8,19 +8,6 @@ import { fileURLToPath } from "node:url"
 import { toChunks } from "./chunk.ts"
 import type { Settings } from "./types.ts"
 
-/**
- * Speech is one interface: turn text into a file on disk, then play that file.
- * Backends differ only in how the file is produced, so playback is shared.
- * For edge-tts, a persistent Python worker keeps a warm WebSocket and streams
- * MP3 chunks straight into the player's stdin so audio starts on the first frame.
- */
-export type Speech = {
-  /** Write speech for `text` into a temp file and return its path. */
-  synthesize(text: string, settings: Settings): Promise<string>
-  /** Remove a file the backend produced, and its temp directory. */
-  cleanup(file: string): Promise<void>
-}
-
 async function run(argv: readonly string[], opts: { cwd?: string } = {}) {
   return new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(argv[0]!, argv.slice(1), { stdio: ["ignore", "pipe", "pipe"], cwd: opts.cwd })
@@ -33,18 +20,12 @@ async function run(argv: readonly string[], opts: { cwd?: string } = {}) {
   })
 }
 
-const workdirs = new Set<string>()
-
-export async function makeWorkdir() {
-  const dir = await mkdtemp(path.join(tmpdir(), "opencode-narrate-"))
-  workdirs.add(dir)
-  return dir
+async function makeWorkdir() {
+  return mkdtemp(path.join(tmpdir(), "opencode-narrate-"))
 }
 
 async function removeFile(file: string) {
-  const dir = path.dirname(file)
-  workdirs.delete(dir)
-  await rm(dir, { recursive: true, force: true }).catch(() => {})
+  await rm(path.dirname(file), { recursive: true, force: true }).catch(() => {})
 }
 
 const VENV_DIR = path.join(
@@ -275,53 +256,52 @@ export function disposeSpeech(): void {
   workerPython = undefined
 }
 
-export const edgeSpeech: Speech = {
-  cleanup: removeFile,
-  async synthesize(text, settings) {
-    const command = await resolveEdgeCommand(settings)
-    const dir = await makeWorkdir()
-    const out = path.join(dir, "speech.mp3")
-    const argv = [
+async function synthesizeEdge(text: string, settings: Settings): Promise<string> {
+  const command = await resolveEdgeCommand(settings)
+  const dir = await makeWorkdir()
+  const file = path.join(dir, "speech.mp3")
+  try {
+    const { code, stderr } = await run([
       ...command,
       "--voice", settings.voice,
       "--rate", settings.edge.rate,
       "--volume", settings.edge.volume,
       "--pitch", settings.edge.pitch,
       "--text", text,
-      "--write-media", out,
-    ]
-    const { code, stderr } = await run(argv)
+      "--write-media", file,
+    ])
     if (code !== 0) throw new Error(`edge-tts failed (${code}): ${stderr.slice(0, 200)}`)
-    return out
-  },
+    return file
+  } catch (error) {
+    await removeFile(file)
+    throw error
+  }
 }
 
-export const openAISpeech: Speech = {
-  cleanup: removeFile,
-  async synthesize(text, settings) {
-    const { baseURL, model, voice, apiKey, extra } = settings.openai
-    const url = `${baseURL.replace(/\/+$/, "")}/audio/speech`
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-      },
-      body: JSON.stringify({ model, voice, input: text, ...extra }),
-    })
-    if (!response.ok) {
-      const body = await response.text().catch(() => "")
-      throw new Error(`speech endpoint ${response.status}: ${body.slice(0, 200)}`)
-    }
-    const dir = await makeWorkdir()
-    const out = path.join(dir, "speech.mp3")
-    await writeFile(out, Buffer.from(await response.arrayBuffer()))
-    return out
-  },
+async function synthesizeOpenAI(text: string, settings: Settings): Promise<string> {
+  const { baseURL, model, voice, apiKey, extra } = settings.openai
+  const response = await fetch(`${baseURL.replace(/\/+$/, "")}/audio/speech`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
+    body: JSON.stringify({ model, voice, input: text, ...extra }),
+  })
+  if (!response.ok) {
+    const body = await response.text().catch(() => "")
+    throw new Error(`speech endpoint ${response.status}: ${body.slice(0, 200)}`)
+  }
+  const dir = await makeWorkdir()
+  const file = path.join(dir, "speech.mp3")
+  try {
+    await writeFile(file, Buffer.from(await response.arrayBuffer()))
+    return file
+  } catch (error) {
+    await removeFile(file)
+    throw error
+  }
 }
 
-export function backendFor(settings: Settings): Speech {
-  return settings.backend === "openai" ? openAISpeech : edgeSpeech
+function synthesize(text: string, settings: Settings): Promise<string> {
+  return settings.backend === "openai" ? synthesizeOpenAI(text, settings) : synthesizeEdge(text, settings)
 }
 
 /** Find an audio player. Config override wins, then platform defaults. */
@@ -405,15 +385,13 @@ export async function speakChunks(
   onStart?: () => void,
 ): Promise<void> {
   if (chunks.length === 0) return
-  const backend = backendFor(settings)
-
   if (chunks.length === 1) {
-    const file = await backend.synthesize(chunks[0]!, settings)
+    const file = await synthesize(chunks[0]!, settings)
     try {
       onStart?.()
       await play(file, settings)
     } finally {
-      await backend.cleanup(file)
+      await removeFile(file)
     }
     return
   }
@@ -421,7 +399,7 @@ export async function speakChunks(
   // Start every chunk now, then play them in order. Awaiting each `files[i]`
   // inside the loop means playback begins as soon as chunk 0 lands, while the
   // rest are still in flight.
-  const files = chunks.map((chunk) => backend.synthesize(chunk, settings))
+  const files = chunks.map((chunk) => synthesize(chunk, settings))
   files.forEach((file) => file.catch(() => {}))
   let started = false
   try {
@@ -441,7 +419,7 @@ export async function speakChunks(
   } finally {
     const paths = await Promise.allSettled(files)
     await Promise.all(
-      paths.map((result) => (result.status === "fulfilled" ? backend.cleanup(result.value) : Promise.resolve())),
+      paths.map((result) => (result.status === "fulfilled" ? removeFile(result.value) : Promise.resolve())),
     )
   }
   if (!started) throw new Error("every chunk failed to synthesize")

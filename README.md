@@ -2,13 +2,13 @@
 
 An OpenCode plugin that directly reads each completed assistant reply aloud.
 
-The plugin cleans markdown, code blocks, tables, links, and paths into speakable prose, then sends the result straight to the selected speech backend. It never makes a second model call or rewrites a reply. Use the global [`sybau` skill](#better-tts-writing-with-sybau) when you want the model's original response to be especially natural to hear.
+The plugin cleans markdown, code blocks, tables, links, and paths before it sends the reply to the speech backend. It makes no second model call. Use the global [`sybau` skill](#better-tts-writing-with-sybau) when you want the model to write a response that sounds natural aloud.
 
-Built for OpenCode v2 (`@opencode/plugin`, `Plugin.define` plus `setup(ctx)`). This is a local plugin, not an npm package.
+Built for OpenCode v2. This is a local plugin, not an npm package.
 
 ## Install
 
-Clone the repository somewhere permanent and point OpenCode at that absolute path:
+Clone the repository and add its absolute path to OpenCode:
 
 ```sh
 git clone https://github.com/shohaull/opencode-narrate.git ~/.config/opencode/plugins/narrate
@@ -32,7 +32,7 @@ Add the plugin to `~/.config/opencode/opencode.jsonc`:
 }
 ```
 
-OpenCode watches configuration changes and reloads the plugin automatically. You need `python3` and an audio player: `ffplay`, `mpg123`, `mpv`, `paplay`, or `aplay` on Linux, or `afplay` on macOS.
+OpenCode reloads the plugin when the configuration changes. You need `python3` and an audio player. On Linux, install `ffplay`, `mpg123`, `mpv`, `paplay`, or `aplay`. On macOS, use `afplay`.
 
 ## What you hear
 
@@ -45,15 +45,15 @@ I fixed the login bug in `src/auth.ts` and added a regression test.
 Next: run `npm test`, then deploy.
 ```
 
-You hear: “Result. I fixed the login bug in auth dot t s and added a regression test. Next, run npm test, then deploy.”
+You hear: "Result. I fixed the login bug in auth dot t s and added a regression test. Next, run npm test, then deploy."
 
 Code blocks and tables are omitted. Paths collapse to their filename, links retain their label, and formatting becomes natural sentence pauses.
 
 ## Better TTS writing with sybau
 
-The global manual-only `sybau` skill tells the model to write its *normal answer* in concise, conversational prose designed to sound good aloud. Invoke it with `@sybau` or by saying `sybau` in your request. Say `sybau off` to stop using it and return to ordinary output.
+The global `sybau` skill writes a concise response that sounds natural aloud. OpenCode only loads it when you invoke `@sybau` or say `sybau`. Say `sybau off` to return to ordinary output.
 
-`sybau` changes the response the model writes; this plugin simply reads that response directly. Keeping those concerns separate preserves fast narration and avoids a second model call.
+`sybau` changes the model response. This plugin reads it without another model call.
 
 ## Commands
 
@@ -70,15 +70,15 @@ Automatic narration state persists across restarts.
 
 ## Speed
 
-With edge-tts, the plugin keeps a Python worker alive, pre-warms its WebSocket when a reply starts, and streams MP3 frames directly into `ffplay`, `mpv`, or `mpg123`. On this machine the direct path reaches its first audio frame in roughly 200–230 ms after a finished reply.
+With edge-tts, the plugin keeps a Python worker and a WebSocket ready. It streams MP3 frames into `ffplay`, `mpv`, or `mpg123`. On this machine, the first frame arrives about 200 milliseconds after the reply ends.
 
-Players that cannot stream MP3 from standard input (`afplay`, `paplay`, `aplay`, or a custom `player`) use a temporary file instead. OpenAI-compatible speech endpoints also use a temporary file.
+`afplay`, `paplay`, `aplay`, custom players, and OpenAI-compatible endpoints use a temporary file.
 
 ## Backends
 
 ### edge-tts
 
-The default backend uses Microsoft Edge neural voices. The default voice is `en-US-AvaNeural`. On first use, the plugin creates `~/.config/opencode/narrate-venv` and installs `edge-tts` there. To use an existing installation, set `edge.command`.
+The default backend uses Microsoft Edge neural voices. The default voice is `en-US-AvaNeural`. On first use, the plugin creates `~/.config/opencode/narrate-venv` and installs `edge-tts`. Set `edge.command` to use an existing installation.
 
 ```jsonc
 {
@@ -94,7 +94,7 @@ The default backend uses Microsoft Edge neural voices. The default voice is `en-
 
 ### OpenAI-compatible speech
 
-Any endpoint that implements `POST /v1/audio/speech` works, including OpenAI, LocalAI, openedai-speech, and a router such as [9router](https://github.com/decolua/9router).
+Any endpoint with `POST /v1/audio/speech` works. This includes OpenAI, LocalAI, openedai-speech, and [9router](https://github.com/decolua/9router).
 
 ```jsonc
 {
@@ -110,7 +110,7 @@ Any endpoint that implements `POST /v1/audio/speech` works, including OpenAI, Lo
 }
 ```
 
-`apiKey` also works inline, but `apiKeyEnv` keeps a credential out of config files.
+`apiKey` works inline. Use `apiKeyEnv` to keep a credential out of the configuration file.
 
 ## Configuration
 
@@ -121,10 +121,10 @@ Any endpoint that implements `POST /v1/audio/speech` works, including OpenAI, Lo
 | `backend` | `"edge-tts"` | `"edge-tts"` or `"openai"` |
 | `voice` | `"en-US-AvaNeural"` | Voice for the active backend |
 | `debug` | `false` | Log narration diagnostics |
-| `player` | auto | Player argv, e.g. `['ffplay', '-nodisp', '-autoexit', '-loglevel', 'quiet']` |
-| `edge.command` | managed venv | edge-tts argv, e.g. `['python3', '-m', 'edge_tts']` |
-| `edge.rate` | `+0%` | Speaking rate |
-| `edge.volume` | `+0%` | Voice volume; signed percent required, e.g. `-50%` |
+| `player` | auto | Player arguments, for example `['ffplay', '-nodisp', '-autoexit', '-loglevel', 'quiet']` |
+| `edge.command` | managed venv | edge-tts arguments, for example `['python3', '-m', 'edge_tts']` |
+| `edge.rate` | `+0%` | Speech rate |
+| `edge.volume` | `+0%` | Voice volume. Use a signed percent, for example `-50%` |
 | `edge.pitch` | `+0Hz` | Voice pitch |
 | `openai.baseURL` | `http://localhost:20128/v1` | Speech endpoint base URL |
 | `openai.model` | `"tts-1"` | Speech model name |
@@ -135,12 +135,12 @@ Any endpoint that implements `POST /v1/audio/speech` works, including OpenAI, Lo
 
 ## How it works
 
-1. `session.text.started` pre-warms the edge-tts WebSocket while the model is generating.
+1. `session.text.started` opens the edge-tts WebSocket while the model writes.
 2. `experimental.idle` reads the last assistant reply when the session finishes.
 3. The reply is cleaned locally and cut at a sentence boundary if it exceeds `maxChars`.
 4. The active backend synthesizes it and plays it in order.
 
-If speech fails, the plugin logs one error and stays silent rather than interrupting the session.
+If speech fails, the plugin logs one error and does not interrupt the session.
 
 ## Troubleshooting
 
@@ -151,7 +151,7 @@ Set `debug` to `true` and inspect the OpenCode log.
 | No sound, no error | Install `ffplay` or set `player` to an installed player |
 | edge-tts install fails | Install `edge-tts` yourself and set `edge.command` to `["edge-tts"]` |
 | Wrong language or accent | Set `voice`, then run `/tts-voices` |
-| Replies are too long | Lower `maxChars` or invoke `@sybau` for naturally concise prose |
+| Replies are too long | Lower `maxChars` or invoke `@sybau` |
 | Speech endpoint returns 4xx | Configure credentials on the endpoint or through `openai.apiKeyEnv` |
 | Commands are missing | Check the absolute `package` path in `opencode.jsonc` |
 
@@ -165,7 +165,7 @@ npm run bench
 npm run latency
 ```
 
-`npm run check` exercises every command without an OpenCode service. `npm run bench` confirms direct narration never makes a model call. `npm run latency` measures the live edge-tts path.
+`npm run check` exercises every command without OpenCode. `npm run bench` confirms that narration makes no model call. `npm run latency` measures edge-tts.
 
 ## License
 

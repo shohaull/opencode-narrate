@@ -60,10 +60,10 @@ export default Plugin.define({
     const narrate = async (sessionID: string, force = false): Promise<string | undefined> => {
       const reply = await resolveReply(ctx, sessionID)
       if (!reply) return undefined
-      if (!force && lastSpoken.get(sessionID) === reply.text) return undefined
-      lastSpoken.set(sessionID, reply.text)
+      if (!force && lastSpoken.get(sessionID) === reply) return undefined
+      lastSpoken.set(sessionID, reply)
 
-      const spoken = truncate(toSpeech(reply.text), settings.maxChars)
+      const spoken = truncate(toSpeech(reply), settings.maxChars)
       if (!spoken) return undefined
       log("speak", { sessionID, chars: spoken.length })
       await speak(spoken, settings)

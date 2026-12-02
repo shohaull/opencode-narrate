@@ -73,9 +73,3 @@ export type Settings = {
     readonly extra?: Readonly<Record<string, unknown>>
   }
 }
-
-/** A reply, resolved down to the text a speaker can work from. */
-export type Reply = {
-  readonly sessionID: string
-  readonly text: string
-}
