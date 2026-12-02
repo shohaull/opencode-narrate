@@ -4,19 +4,44 @@ An OpenCode plugin that reads each assistant reply aloud. A narrator tells you t
 
 Built for OpenCode v2 (`@opencode/plugin`, `Plugin.define` plus `setup(ctx)`).
 
-## TLDR
+This is a local plugin. It is not published to npm, and `package.json` sets `"private": true` so it cannot be published by accident.
+
+## Install
+
+Clone the repo somewhere permanent, then point OpenCode at that path.
 
 ```sh
-opencode plugin add opencode-narrate
+git clone https://github.com/shohaull/opencode-narrate.git ~/.config/opencode/plugins/narrate
 ```
 
-Replies are spoken once OpenCode restarts. The default voice is `en-US-AvaNeural` through edge-tts, and the default mode is `summary`, two or three sentences with the decisions and next action.
+Install its one dependency:
 
-Too much talking? `/tts-mode brief`. Nothing at all? `/tts-off`. Wrong voice? `/tts-voices` lists 319 of them on edge-tts.
+```sh
+cd ~/.config/opencode/plugins/narrate
+npm install
+```
+
+Add it to `~/.config/opencode/opencode.jsonc`:
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "file:///home/YOU/.config/opencode/plugins/narrate",
+      "options": {
+        "mode": "summary",
+        "voice": "en-US-AvaNeural"
+      }
+    }
+  ]
+}
+```
+
+Use an absolute path. `~` is not expanded here. Restart OpenCode afterwards.
+
+To update, `git pull` inside that checkout and restart. There is no build step: OpenCode loads `src/index.ts` directly.
 
 You need `python3` and one audio player, either `afplay` on macOS or `ffplay`, `mpg123`, `mpv`, `paplay`, `aplay` elsewhere.
-
----
 
 ## What you hear
 
@@ -33,30 +58,16 @@ Next: run `npm test`, then deploy.
 
 Code blocks, diffs, file paths, and tables never reach the voice. Paths collapse to the filename, links become "link", and code blocks become "code block omitted".
 
-## Install
+## Using the commands
+
+Plugin commands are listed in the command palette and run when you submit the line. They take no autocompletion, and the palette cannot suggest their arguments. Type the argument after the command name and press Enter.
 
 ```sh
-opencode plugin add opencode-narrate
+/tts-mode brief
+/tts-speak the build finished
 ```
 
-With options:
-
-```jsonc
-{
-  "plugins": [
-    {
-      "package": "opencode-narrate",
-      "options": {
-        "mode": "summary",
-        "model": "anthropic/claude-haiku-4-5",
-        "voice": "en-US-AvaNeural"
-      }
-    }
-  ]
-}
-```
-
-Restart OpenCode after editing the config.
+Each command answers with one short message in the session, so you can see it ran. If a command fails, the failure is shown the same way rather than disappearing into the log.
 
 ## Modes
 
@@ -76,7 +87,7 @@ Add your own under `options.modes`. Each key becomes a `/tts-mode` target. A key
 
 ```jsonc
 {
-  "package": "opencode-narrate",
+  "package": "file:///home/YOU/.config/opencode/plugins/narrate",
   "options": {
     "mode": "commits",
     "modes": {
@@ -174,6 +185,8 @@ Any server that implements `POST /v1/audio/speech`: OpenAI, LocalAI, openedai-sp
 
 If the rewriter fails, the reply is spoken truncated rather than dropped. If speech fails, the plugin logs one line and stays silent instead of interrupting your session.
 
+Commands live in `src/commands.ts` as a table of name, description, and a function over the arguments after the name. `src/index.ts` wires that table to session state.
+
 ## Troubleshooting
 
 Set `debug` to `true` and check the OpenCode log.
@@ -185,15 +198,17 @@ Set `debug` to `true` and check the OpenCode log.
 | Wrong language or accent | Set `voice`, and run `/tts-voices` for the list |
 | Replies feel too long | Lower `maxChars` on the mode, or use `brief` |
 | Speech request returns 4xx | The endpoint needs credentials on the server side |
+| Commands are not listed | The `package` path in `opencode.jsonc` is wrong or not absolute. Restart OpenCode |
 
 ## Development
 
 ```sh
 npm install
-npm run typecheck
+npm run typecheck   # tsc --noEmit
+npm run check       # drives every command handler and asserts what the user sees
 ```
 
-Load a local checkout with `"package": "file:///absolute/path/to/opencode-narrate"`.
+`npm run check` runs without OpenCode: it builds a minimal host, registers the commands, and fails if any command answers with an empty or missing message.
 
 ## License
 
