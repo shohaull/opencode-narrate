@@ -17,7 +17,7 @@ type Persisted = { enabled?: boolean }
  *
  * Flow: `experimental.idle` fires when a session goes idle -> read the last
    * assistant message -> clean it for speech -> synthesize
- * with the active backend -> play, one clip at a time.
+   * with edge-tts -> play, one clip at a time.
  *
  * Commands are declared in ./commands.ts and wired to this session's state here.
  */
@@ -49,7 +49,7 @@ export default Plugin.define({
       await ctx.storage.set(STATE_KEY, { enabled } satisfies Persisted).catch(() => {})
     }
 
-    /** Clean arbitrary text and play it through the active backend. */
+    /** Clean arbitrary text and play it. */
     const speakText = async (text: string) => {
       const spoken = toSpeech(text)
       if (!spoken) return
@@ -144,7 +144,7 @@ export default Plugin.define({
       }
     })()
 
-    log("ready", { backend: settings.backend, voice: settings.voice })
+    log("ready", { voice: settings.voice })
     return () => {
       abort.abort()
       disposeSpeech()

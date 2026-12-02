@@ -5,9 +5,7 @@
 export type Options = {
   /** Speak replies automatically. Toggled at runtime by /tts-on and /tts-off. */
   enabled?: boolean
-  /** Which speech backend to use. */
-  backend?: BackendName
-  /** Voice for the active backend. */
+  /** Edge voice to use. */
   voice?: string
   /** Maximum characters read from each reply. Defaults to 1200. */
   maxChars?: number
@@ -15,13 +13,9 @@ export type Options = {
   debug?: boolean
   /** edge-tts specific tuning. */
   edge?: EdgeOptions
-  /** OpenAI-compatible speech endpoint. */
-  openai?: OpenAIOptions
   /** Audio player override, as an argv array. Overrides auto-detection. */
   player?: string[]
 }
-
-export type BackendName = "edge-tts" | "openai"
 
 export type EdgeOptions = {
   /** Executable argv for edge-tts. Defaults to a managed Python venv, then PATH. */
@@ -34,27 +28,11 @@ export type EdgeOptions = {
   pitch?: string
 }
 
-export type OpenAIOptions = {
-  /** Defaults to "http://localhost:20128/v1". */
-  baseURL?: string
-  /** Defaults to "tts-1". */
-  model?: string
-  /** Defaults to "alloy". */
-  voice?: string
-  /** Inline key. Prefer apiKeyEnv so keys stay out of config files. */
-  apiKey?: string
-  /** Name of an environment variable holding the key. */
-  apiKeyEnv?: string
-  /** Extra fields merged into the request body, e.g. { response_format: "mp3" }. */
-  extra?: Record<string, unknown>
-}
-
 /**
  * The resolved, validated settings the rest of the plugin reads. Built once per
  * setup from Options, so downstream code never handles undefined defaults.
  */
 export type Settings = {
-  readonly backend: BackendName
   readonly voice: string
   readonly maxChars: number
   readonly debug: boolean
@@ -64,12 +42,5 @@ export type Settings = {
     readonly rate: string
     readonly volume: string
     readonly pitch: string
-  }
-  readonly openai: {
-    readonly baseURL: string
-    readonly model: string
-    readonly voice: string
-    readonly apiKey?: string
-    readonly extra?: Readonly<Record<string, unknown>>
   }
 }

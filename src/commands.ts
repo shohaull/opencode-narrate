@@ -22,14 +22,14 @@ export type CommandHost = {
   readonly settings: () => Settings
   /** Turn automatic narration on or off and persist the choice. */
   readonly setEnabled: (enabled: boolean) => Promise<void>
-  /** Speak text now, through the active backend. */
+  /** Speak text now. */
   readonly speak: (text: string) => Promise<void>
   /**
    * Re-run narration for the last reply in a session. Resolves to the text that
    * was spoken, or undefined when there was nothing to repeat.
    */
   readonly repeat: (sessionID: string) => Promise<string | undefined>
-  /** Voices the active backend offers. */
+  /** Edge voices the plugin can use. */
   readonly voices: () => Promise<string[]>
 }
 
@@ -87,13 +87,11 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     name: "tts-voices",
-    description: "List the voices the active backend offers",
+    description: "List available edge voices",
     run: async (_args, host) => {
       const settings = host.settings()
       const voices = await host.voices()
-      if (voices.length === 0) {
-        return { message: `${settings.backend} does not list voices. Active voice is ${settings.voice}.` }
-      }
+      if (voices.length === 0) return { message: `No voices found. Active voice is ${settings.voice}.` }
       const sample = voices.slice(0, 40)
       const more = voices.length > sample.length ? `, and ${voices.length - sample.length} more` : ""
       return { message: `Active voice is ${settings.voice}. Voices: ${sample.join(", ")}${more}.` }
@@ -101,10 +99,10 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     name: "tts-test",
-    description: "Speak a short sample through the active backend",
+    description: "Speak a short sample",
     run: async (_args, host) => {
       const settings = host.settings()
-      await host.speak(`Narration test. Backend ${settings.backend}, voice ${settings.voice}.`)
+      await host.speak(`Narration test. Voice ${settings.voice}.`)
       return { silent: true }
     },
   },

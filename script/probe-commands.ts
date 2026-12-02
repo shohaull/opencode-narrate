@@ -48,7 +48,7 @@ function makeHost(options: Record<string, unknown>) {
   return { ctx, commands, calls, storage }
 }
 
-const host = makeHost({ enabled: true, backend: "openai", voice: "alloy" })
+const host = makeHost({ enabled: true, voice: "en-US-AvaNeural", edge: { command: ["false"] } })
 // @ts-expect-error the harness supplies only the surface the plugin reads.
 const cleanup = await plugin.setup(host.ctx)
 
@@ -103,12 +103,12 @@ for (const [name, text] of [
 console.log("errors reach the user instead of vanishing")
 const failed = await run("tts-test", "")
 expect(
-  "tts-test reports the backend failure",
+  "tts-test reports the synthesis failure",
   failed.length > 0 && failed[0]!.includes("failed"),
   JSON.stringify(failed),
 )
 
-console.log("chunking starts file backends with a short first request")
+console.log("chunking starts custom edge commands with a short first request")
 const { toChunks } = await import("../src/chunk.ts")
 const two = toChunks("First sentence here. Second one follows. Third one ends it.")
 expect("splits into two chunks", two.length === 2, JSON.stringify(two.map((c) => c.length)))

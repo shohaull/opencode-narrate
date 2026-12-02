@@ -226,7 +226,7 @@ let worker: EdgeWorker | undefined
 let workerPython: string | undefined
 
 async function getWorker(settings: Settings): Promise<EdgeWorker | undefined> {
-  if (settings.backend !== "edge-tts" || !existsSync(WORKER_SCRIPT)) return undefined
+  if (!existsSync(WORKER_SCRIPT)) return undefined
   const command = await resolveEdgeCommand(settings)
   const python = pythonFromCommand(command)
   if (!python) return undefined
@@ -240,7 +240,6 @@ async function getWorker(settings: Settings): Promise<EdgeWorker | undefined> {
 
 /** Pre-warm the edge-tts worker and WebSocket while the reply is still generating. */
 export async function warmSpeech(settings: Settings): Promise<void> {
-  if (settings.backend !== "edge-tts") return
   try {
     const w = await getWorker(settings)
     await w?.warm()
@@ -257,12 +256,11 @@ export function disposeSpeech(): void {
 }
 
 async function synthesizeEdge(text: string, settings: Settings): Promise<string> {
-  const command = await resolveEdgeCommand(settings)
   const dir = await makeWorkdir()
   const file = path.join(dir, "speech.mp3")
   try {
     const { code, stderr } = await run([
-      ...command,
+      ...await resolveEdgeCommand(settings),
       "--voice", settings.voice,
       "--rate", settings.edge.rate,
       "--volume", settings.edge.volume,
@@ -276,32 +274,6 @@ async function synthesizeEdge(text: string, settings: Settings): Promise<string>
     await removeFile(file)
     throw error
   }
-}
-
-async function synthesizeOpenAI(text: string, settings: Settings): Promise<string> {
-  const { baseURL, model, voice, apiKey, extra } = settings.openai
-  const response = await fetch(`${baseURL.replace(/\/+$/, "")}/audio/speech`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-    body: JSON.stringify({ model, voice, input: text, ...extra }),
-  })
-  if (!response.ok) {
-    const body = await response.text().catch(() => "")
-    throw new Error(`speech endpoint ${response.status}: ${body.slice(0, 200)}`)
-  }
-  const dir = await makeWorkdir()
-  const file = path.join(dir, "speech.mp3")
-  try {
-    await writeFile(file, Buffer.from(await response.arrayBuffer()))
-    return file
-  } catch (error) {
-    await removeFile(file)
-    throw error
-  }
-}
-
-function synthesize(text: string, settings: Settings): Promise<string> {
-  return settings.backend === "openai" ? synthesizeOpenAI(text, settings) : synthesizeEdge(text, settings)
 }
 
 /** Find an audio player. Config override wins, then platform defaults. */
@@ -352,6 +324,16 @@ function streamingArgv(player: readonly string[]): readonly string[] | undefined
 
 let playerCache: readonly string[] | undefined
 
+async function playerFor(settings: Settings): Promise<readonly string[]> {
+  if (settings.player) return settings.player
+  return playerCache ?? (playerCache = await resolvePlayer(settings))
+}
+
+async function playFile(player: readonly string[], file: string): Promise<void> {
+  const { code, stderr } = await run([...player, file])
+  if (code !== 0) throw new Error(`player exited ${code}: ${stderr.slice(0, 200)}`)
+}
+
 /**
  * Serialize playback. A new reply waits for the previous clip rather than
  * stacking audio or cutting the speaker off mid-sentence.
@@ -364,69 +346,39 @@ function enqueuePlayback<T>(task: () => Promise<T>): Promise<T> {
   return result
 }
 
-export function play(file: string, settings: Settings): Promise<void> {
+function play(file: string, settings: Settings): Promise<void> {
   return enqueuePlayback(async () => {
-    const player = settings.player ?? (playerCache ?? (playerCache = await resolvePlayer(settings)))
-    const { code, stderr } = await run([...player, file])
-    if (code !== 0) throw new Error(`player exited ${code}: ${stderr.slice(0, 200)}`)
+    await playFile(await playerFor(settings), file)
   })
 }
 
-/**
- * Synthesize every chunk at once, then play them in order as each becomes ready.
- *
- * Used by backends that produce a whole file per request (OpenAI-compatible
- * endpoints or a custom CLI binary). The first clip is ready after one request
- * instead of waiting for all of them.
- */
-export async function speakChunks(
-  chunks: readonly string[],
-  settings: Settings,
-  onStart?: () => void,
-): Promise<void> {
+async function speakChunks(chunks: readonly string[], settings: Settings, onStart?: () => void): Promise<void> {
   if (chunks.length === 0) return
-  if (chunks.length === 1) {
-    const file = await synthesize(chunks[0]!, settings)
-    try {
-      onStart?.()
-      await play(file, settings)
-    } finally {
-      await removeFile(file)
-    }
-    return
-  }
-
-  // Start every chunk now, then play them in order. Awaiting each `files[i]`
-  // inside the loop means playback begins as soon as chunk 0 lands, while the
-  // rest are still in flight.
-  const files = chunks.map((chunk) => synthesize(chunk, settings))
+  const files = chunks.map((chunk) => synthesizeEdge(chunk, settings))
   files.forEach((file) => file.catch(() => {}))
   let started = false
   try {
     for (const file of files) {
-      let filePath: string
       try {
-        filePath = await file
+        const path = await file
+        if (!started) {
+          started = true
+          onStart?.()
+        }
+        await play(path, settings)
       } catch {
-        continue
+        // Try the next clip. Fail below only when every request failed.
       }
-      if (!started) {
-        started = true
-        onStart?.()
-      }
-      await play(filePath, settings)
     }
   } finally {
-    const paths = await Promise.allSettled(files)
-    await Promise.all(
-      paths.map((result) => (result.status === "fulfilled" ? removeFile(result.value) : Promise.resolve())),
-    )
+    const results = await Promise.allSettled(files)
+    await Promise.all(results.map((result) => result.status === "fulfilled" ? removeFile(result.value) : undefined))
   }
   if (!started) throw new Error("every chunk failed to synthesize")
 }
 
 /**
- * Speak `text` as fast as the active backend allows.
+ * Speak `text` through the persistent edge worker.
  *
  * For edge-tts via the persistent worker, streams MP3 frames straight into a
  * stdin-capable player (ffplay/mpv/mpg123) spawned in parallel with the
@@ -439,13 +391,10 @@ export async function speak(
 ): Promise<void> {
   if (!text) return
   const w = await getWorker(settings)
-  if (!w) {
-    await speakChunks(toChunks(text), settings, onStart)
-    return
-  }
+  if (!w) return speakChunks(toChunks(text), settings, onStart)
 
   await enqueuePlayback(async () => {
-    const player = settings.player ?? (playerCache ?? (playerCache = await resolvePlayer(settings)))
+    const player = await playerFor(settings)
     const streamCmd = settings.player ? undefined : streamingArgv(player)
 
     if (streamCmd) {
@@ -492,17 +441,15 @@ export async function speak(
     const file = path.join(dir, "speech.mp3")
     try {
       await writeFile(file, Buffer.concat(parts))
-      const { code, stderr } = await run([...player, file])
-      if (code !== 0) throw new Error(`player exited ${code}: ${stderr.slice(0, 200)}`)
+      await playFile(player, file)
     } finally {
       await removeFile(file)
     }
   })
 }
 
-/** List voices the active backend exposes, for /tts-voices. */
+/** List edge voices for /tts-voices. */
 export async function listVoices(settings: Settings): Promise<string[]> {
-  if (settings.backend === "openai") return []
   const command = await resolveEdgeCommand(settings)
   const { stdout } = await run([...command, "--list-voices"])
   return stdout.split("\n").map((line) => line.trim().split(/\s+/)[0] ?? "").filter((name) => name.includes("-"))

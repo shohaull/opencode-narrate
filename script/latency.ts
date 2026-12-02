@@ -1,5 +1,5 @@
 /**
- * End-to-end latency for the real plugin path, measured against the live backend.
+ * End-to-end latency for the real plugin path, measured against live Edge TTS.
  *
  *   node --experimental-strip-types script/latency.ts
  *

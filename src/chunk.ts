@@ -1,5 +1,5 @@
 /**
- * File-based backends start the first request early, then synthesize the rest
+ * File-based Edge TTS starts the first request early, then synthesizes the rest
  * in parallel. Keep that first request short without changing spoken order.
  */
 const FIRST_CHUNK = 280
