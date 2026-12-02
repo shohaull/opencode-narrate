@@ -1,9 +1,18 @@
 {
   "name": "opencode-narrate",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "OpenCode plugin that speaks each assistant reply aloud, rewritten into natural speech by a configurable model.",
   "type": "module",
   "license": "MIT",
+  "author": "shohaull",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shohaull/opencode-narrate.git"
+  },
+  "homepage": "https://github.com/shohaull/opencode-narrate#readme",
+  "bugs": {
+    "url": "https://github.com/shohaull/opencode-narrate/issues"
+  },
   "exports": {
     ".": "./src/index.ts"
   },
