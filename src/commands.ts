@@ -4,11 +4,11 @@ import type { Settings } from "./types.ts"
  * The text a user typed after the command name. The host strips the name before
  * calling us, so nothing here re-parses its own command out of the line.
  */
-export type Args = { readonly text: string; readonly words: readonly string[] }
+export type Args = { readonly text: string }
 
 export function parseArgs(text: string): Args {
   const trimmed = (text ?? "").trim()
-  return { text: trimmed, words: trimmed ? trimmed.split(/\s+/) : [] }
+  return { text: trimmed }
 }
 
 /**
@@ -20,8 +20,6 @@ export type CommandHost = {
   readonly sessionID: string
   /** The settings this command should act on. */
   readonly settings: () => Settings
-  /** Switch mode and persist the choice. */
-  readonly setMode: (mode: string) => Promise<void>
   /** Turn automatic narration on or off and persist the choice. */
   readonly setEnabled: (enabled: boolean) => Promise<void>
   /** Speak text now, through the active backend. */
@@ -52,8 +50,6 @@ export type Command = {
   readonly run: (args: Args, host: CommandHost) => Promise<CommandResult>
 }
 
-const modeList = (settings: Settings) => Object.keys(settings.modes).sort().join(", ")
-
 export const COMMANDS: readonly Command[] = [
   {
     name: "tts-on",
@@ -65,26 +61,10 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     name: "tts-off",
-    description: "Stop speaking replies, keeping the current mode",
+    description: "Stop speaking replies automatically",
     run: async (_args, host) => {
       await host.setEnabled(false)
       return { message: "Narration off." }
-    },
-  },
-  {
-    name: "tts-mode",
-    description: "Switch how much is spoken. Use /tts-mode with no argument to list modes",
-    run: async (args, host) => {
-      const settings = host.settings()
-      if (!args.text) {
-        return { message: `Mode is ${settings.mode}. Available: ${modeList(settings)}.` }
-      }
-      const requested = args.words[0]!
-      if (!(requested in settings.modes)) {
-        return { message: `No mode named ${requested}. Available: ${modeList(settings)}.` }
-      }
-      await host.setMode(requested)
-      return { message: `Mode set to ${requested}.` }
     },
   },
   {
@@ -124,7 +104,7 @@ export const COMMANDS: readonly Command[] = [
     description: "Speak a short sample through the active backend",
     run: async (_args, host) => {
       const settings = host.settings()
-      await host.speak(`Narration test. Backend ${settings.backend}, voice ${settings.voice}, mode ${settings.mode}.`)
+      await host.speak(`Narration test. Backend ${settings.backend}, voice ${settings.voice}.`)
       return { silent: true }
     },
   },

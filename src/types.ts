@@ -5,18 +5,14 @@
 export type Options = {
   /** Speak replies automatically. Toggled at runtime by /tts-on and /tts-off. */
   enabled?: boolean
-  /** Starting mode name. Must exist in the resolved mode table. */
-  mode?: string
-  /** Summarizer model as "providerID/modelID". Falls back to the session model. */
-  model?: string
   /** Which speech backend to use. */
   backend?: BackendName
   /** Voice for the active backend. */
   voice?: string
+  /** Maximum characters read from each reply. Defaults to 1200. */
+  maxChars?: number
   /** Write diagnostics to the OpenCode log. */
   debug?: boolean
-  /** Custom modes, merged over the built-in ones. Same name replaces the built-in. */
-  modes?: Record<string, ModeSpec>
   /** edge-tts specific tuning. */
   edge?: EdgeOptions
   /** OpenAI-compatible speech endpoint. */
@@ -26,26 +22,6 @@ export type Options = {
 }
 
 export type BackendName = "edge-tts" | "openai"
-
-/**
- * A mode after defaults are applied. `raw` modes speak the reply as written and
- * never touch a model, which is the fast path. Prompt modes pay one model call.
- */
-export type ResolvedMode =
-  | { readonly raw: true; readonly maxChars: number }
-  | { readonly raw?: false; readonly prompt: string; readonly maxChars: number }
-
-export type ModeSpec = {
-  /**
-   * Set to speak the reply exactly as written, with no model call. Use this for
-   * the fast path: text goes straight to the speech backend.
-   */
-  raw?: true
-  /** Prompt handed to the summarizer. Receives the raw reply text appended below it. */
-  prompt?: string
-  /** Upper bound on characters sent to the speaker. Defaults to 1200. */
-  maxChars?: number
-}
 
 export type EdgeOptions = {
   /** Executable argv for edge-tts. Defaults to a managed Python venv, then PATH. */
@@ -79,10 +55,8 @@ export type OpenAIOptions = {
  */
 export type Settings = {
   readonly backend: BackendName
-  readonly mode: string
-  readonly model?: { providerID: string; modelID: string }
-  readonly modes: Readonly<Record<string, ResolvedMode>>
   readonly voice: string
+  readonly maxChars: number
   readonly debug: boolean
   readonly player?: readonly string[]
   readonly edge: {
@@ -104,5 +78,4 @@ export type Settings = {
 export type Reply = {
   readonly sessionID: string
   readonly text: string
-  readonly model?: { providerID: string; modelID: string }
 }

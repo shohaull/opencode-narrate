@@ -1,6 +1,6 @@
 /**
  * Measure the cost of the path from "reply is ready" to "audio starts", and
- * prove the fast mode never touches a model.
+ * prove the direct narration path does only local text cleanup before speech.
  *
  *   node --experimental-strip-types script/bench.ts
  *
@@ -30,14 +30,13 @@ const time = <T>(label: string, fn: () => T): T => {
   return out
 }
 
-// Startup cost: resolving settings and the mode table happens once per setup.
+// Startup cost: resolving settings happens once per setup.
 time("resolveSettings", () => resolveSettings({}))
 
 const spoken = time("toSpeech (cleanup)", () => toSpeech(REPLY))
 time("truncate", () => truncate(spoken, 1200))
 
-const mode = settings.modes[settings.mode]!
-console.log(`mode=${settings.mode} raw=${mode.raw === true} chars=${spoken.length}`)
+console.log(`maxChars=${settings.maxChars} chars=${spoken.length}`)
 console.log(`spoken: ${JSON.stringify(spoken.slice(0, 160))}...`)
 
 // Repeat the pure work to get a stable per-call number rather than one sample.
@@ -49,25 +48,17 @@ console.log(`\ntext cleanup, mean over ${rounds} runs: ${perCall.toFixed(3)} ms`
 
 for (const [label, ms] of times) console.log(`  ${label}: ${ms.toFixed(3)} ms`)
 
-// The fast path is the default, so a fresh install gets it with no config.
+// A fresh install speaks directly with no model configuration or second call.
 const def = resolveSettings({})
-const defMode = def.modes[def.mode]!
-if (defMode.raw !== true) {
-  console.error(`\nFAIL default mode ${def.mode} is not raw; it would pay a model call`)
+if (def.maxChars !== 1200) {
+  console.error(`\nFAIL default maxChars is ${def.maxChars}, expected 1200`)
   process.exit(1)
 }
-console.log(`\nok default mode is ${def.mode} and makes no model call`)
+console.log("\nok direct narration has no model call")
 
-// Prompt modes stay available and must still require a model.
-for (const name of ["summary", "brief", "full"]) {
-  const spec = def.modes[name]
-  if (!spec || spec.raw === true) {
-    console.error(`FAIL ${name} should be a prompt mode`)
-    process.exit(1)
-  }
-  console.log(`ok ${name} is a prompt mode, maxChars=${spec.maxChars}`)
+const short = resolveSettings({ maxChars: 99 })
+if (short.maxChars !== 99) {
+  console.error(`FAIL maxChars override is ${short.maxChars}, expected 99`)
+  process.exit(1)
 }
-
-// A raw mode must be selectable by name and keep its own cap.
-const custom = resolveSettings({ mode: "read", modes: { shout: { raw: true, maxChars: 99 } } })
-console.log(`ok custom raw mode resolves: ${JSON.stringify(custom.modes.shout)}`)
+console.log("ok maxChars override resolves")

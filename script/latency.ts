@@ -10,7 +10,7 @@
 import { toSpeech } from "../src/text.ts"
 import { resolveSettings } from "../src/config.ts"
 import { disposeSpeech, speak, warmSpeech } from "../src/speech.ts"
-import { rewrite } from "../src/rewrite.ts"
+import { truncate } from "../src/text.ts"
 
 const REPLY = `## Result
 
@@ -21,20 +21,7 @@ Now it normalizes first, and the test covers the uppercase path.
 Next: run \`npm test\`, then deploy.`
 
 const settings = resolveSettings({})
-const mode = settings.modes[settings.mode]!
-
-let modelCalls = 0
-const ctx = {
-  experimental: {
-    generate: {
-      text: async () => {
-        modelCalls += 1
-        return { text: "rewritten" }
-      },
-    },
-  },
-} as never
-const reply = { sessionID: "bench", text: REPLY }
+const text = truncate(toSpeech(REPLY), settings.maxChars)
 
 // Real settings, only the player swapped for a no-op so no audio device blocks the loop.
 const silent = { ...settings, player: ["true"] as readonly string[] }
@@ -47,7 +34,6 @@ const rows: Array<{ first: number; total: number }> = []
 for (let i = 0; i < 5; i += 1) {
   const start = performance.now()
   let first = 0
-  const text = await rewrite(ctx, reply, mode, settings, () => {})
   await speak(text, silent, () => {
     if (!first) first = performance.now() - start
   })
@@ -60,13 +46,9 @@ for (const row of rows) {
   console.log(`first audio ${row.first.toFixed(0)} ms | finished ${row.total.toFixed(0)} ms`)
 }
 const median = (xs: number[]) => xs.slice().sort((a, b) => a - b)[Math.floor(xs.length / 2)]!
-console.log(`\nmode=${settings.mode} chars=${toSpeech(REPLY).length}`)
+console.log(`\nchars=${text.length} maxChars=${settings.maxChars}`)
 console.log(`median time to first audio: ${median(rows.map((r) => r.first)).toFixed(0)} ms`)
 
 disposeSpeech()
 
-if (modelCalls !== 0) {
-  console.error(`FAIL fast mode made ${modelCalls} model calls`)
-  process.exit(1)
-}
-console.log(`ok fast mode made 0 model calls`)
+console.log("ok direct path made 0 model calls")

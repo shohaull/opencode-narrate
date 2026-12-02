@@ -26,16 +26,11 @@ export function messageText(message: Message | undefined): string {
     .join("\n\n")
 }
 
-export function messageModel(message: Message | undefined): Reply["model"] {
-  if (!message || message.type !== "assistant") return undefined
-  return { providerID: String(message.model.providerID), modelID: String(message.model.id) }
-}
-
 /** Read the finished reply for a session, or undefined when there is nothing to say. */
 export async function resolveReply(ctx: Context, sessionID: string): Promise<Reply | undefined> {
   const messages = await ctx.session.context({ sessionID })
   const message = lastAssistant(messages)
   const text = messageText(message)
   if (!text.trim()) return undefined
-  return { sessionID, text, model: messageModel(message) }
+  return { sessionID, text }
 }

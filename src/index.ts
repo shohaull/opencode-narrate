@@ -1,9 +1,8 @@
 import { Plugin } from "@opencode/plugin"
-import { DEFAULT_MODE, resolveSettings } from "./config.ts"
+import { resolveSettings } from "./config.ts"
 import { resolveReply } from "./reply.ts"
-import { rewrite } from "./rewrite.ts"
 import { disposeSpeech, listVoices, speak, warmSpeech } from "./speech.ts"
-import { toSpeech } from "./text.ts"
+import { toSpeech, truncate } from "./text.ts"
 import { COMMANDS, parseArgs, type CommandHost } from "./commands.ts"
 import type { Options, Settings } from "./types.ts"
 
@@ -11,13 +10,13 @@ export type { Options } from "./types.ts"
 
 const STATE_KEY = "state"
 
-type Persisted = { enabled?: boolean; mode?: string }
+type Persisted = { enabled?: boolean }
 
 /**
  * Speak each finished reply aloud.
  *
  * Flow: `experimental.idle` fires when a session goes idle -> read the last
- * assistant message -> rewrite it for speech with the current mode -> synthesize
+   * assistant message -> clean it for speech -> synthesize
  * with the active backend -> play, one clip at a time.
  *
  * Commands are declared in ./commands.ts and wired to this session's state here.
@@ -28,8 +27,7 @@ export default Plugin.define({
     const options = (ctx.options ?? {}) as Options
     const persisted = ((await ctx.storage.get(STATE_KEY).catch(() => undefined)) ?? {}) as Persisted
 
-    let chosenMode = persisted.mode
-    let settings: Settings = resolveSettings(options, { mode: chosenMode })
+    const settings: Settings = resolveSettings(options)
     let enabled = persisted.enabled ?? options.enabled ?? true
     const lastSpoken = new Map<string, string>()
     const logged = new Set<string>()
@@ -47,11 +45,8 @@ export default Plugin.define({
       console.error(`[narrate] ${message}`, detail ?? "")
     }
 
-    // Only persist `mode` when /tts-mode explicitly selected one, so /tts-on and
-    // /tts-off do not freeze an old default mode across upgrades or config edits.
     const persist = async () => {
-      const state: Persisted = chosenMode ? { enabled, mode: chosenMode } : { enabled }
-      await ctx.storage.set(STATE_KEY, state).catch(() => {})
+      await ctx.storage.set(STATE_KEY, { enabled } satisfies Persisted).catch(() => {})
     }
 
     /** Clean arbitrary text and play it through the active backend. */
@@ -61,17 +56,16 @@ export default Plugin.define({
       await speak(spoken, settings)
     }
 
-    /** Rewrite the last reply for the active mode and speak it. Returns what was spoken. */
+    /** Clean the last reply and speak it. Returns what was spoken. */
     const narrate = async (sessionID: string, force = false): Promise<string | undefined> => {
       const reply = await resolveReply(ctx, sessionID)
       if (!reply) return undefined
       if (!force && lastSpoken.get(sessionID) === reply.text) return undefined
       lastSpoken.set(sessionID, reply.text)
 
-      const mode = settings.modes[settings.mode] ?? settings.modes[DEFAULT_MODE]!
-      const spoken = await rewrite(ctx, reply, mode, settings, log)
+      const spoken = truncate(toSpeech(reply.text), settings.maxChars)
       if (!spoken) return undefined
-      log("speak", { sessionID, chars: spoken.length, mode: settings.mode })
+      log("speak", { sessionID, chars: spoken.length })
       await speak(spoken, settings)
       return spoken
     }
@@ -97,11 +91,6 @@ export default Plugin.define({
     const hostFor = (sessionID: string): CommandHost => ({
       sessionID,
       settings: () => settings,
-      setMode: async (mode) => {
-        chosenMode = mode
-        settings = resolveSettings(options, { mode })
-        await persist()
-      },
       setEnabled: async (next) => {
         enabled = next
         if (enabled) void warmSpeech(settings)
@@ -155,7 +144,7 @@ export default Plugin.define({
       }
     })()
 
-    log("ready", { backend: settings.backend, mode: settings.mode, voice: settings.voice })
+    log("ready", { backend: settings.backend, voice: settings.voice })
     return () => {
       abort.abort()
       disposeSpeech()

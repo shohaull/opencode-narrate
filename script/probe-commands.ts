@@ -42,14 +42,13 @@ function makeHost(options: Record<string, unknown>) {
       list: async () => [],
       reload: async () => {},
     },
-    experimental: { generate: { text: async () => ({ text: "" }) } },
     event: { subscribe: async function* () {} },
   }
 
   return { ctx, commands, calls, storage }
 }
 
-const host = makeHost({ enabled: true, mode: "summary", backend: "openai", voice: "alloy" })
+const host = makeHost({ enabled: true, backend: "openai", voice: "alloy" })
 // @ts-expect-error the harness supplies only the surface the plugin reads.
 const cleanup = await plugin.setup(host.ctx)
 
@@ -65,7 +64,7 @@ const expect = (label: string, ok: boolean, detail: string) => {
 }
 
 console.log(`registered: ${registered.join(", ")}`)
-expect("registers seven commands", registered.length === 7, `got ${registered.length}`)
+expect("registers six commands", registered.length === 6, `got ${registered.length}`)
 
 const run = async (name: string, text: string) => {
   host.calls.length = 0
@@ -80,18 +79,15 @@ const run = async (name: string, text: string) => {
 
 console.log("every command answers with a visible message")
 await run("tts-on", "")
-const afterOn = host.storage.get("state") as { enabled?: boolean; mode?: string } | undefined
+const afterOn = host.storage.get("state") as { enabled?: boolean } | undefined
 expect(
-  "tts-on does not freeze mode into storage",
-  afterOn?.enabled === true && afterOn?.mode === undefined,
+  "tts-on persists only enabled state",
+  JSON.stringify(afterOn) === '{"enabled":true}',
   JSON.stringify(afterOn),
 )
 for (const [name, text] of [
   ["tts-on", ""],
   ["tts-off", ""],
-  ["tts-mode", ""],
-  ["tts-mode", "brief"],
-  ["tts-mode", "nope"],
   ["tts-speak", ""],
   ["tts-repeat", ""],
   ["tts-voices", ""],
@@ -103,16 +99,6 @@ for (const [name, text] of [
     `synthetic=${JSON.stringify(messages)}`,
   )
 }
-
-console.log("arguments are read after the name, not re-parsed from it")
-const bare = await run("tts-mode", "brief")
-const withName = await run("tts-mode", "/tts-mode brief")
-expect("bare argument switches mode", bare[0] === "Mode set to brief.", JSON.stringify(bare))
-expect(
-  "a line containing the command name is rejected, not silently accepted",
-  withName[0]?.startsWith("No mode named") === true,
-  JSON.stringify(withName),
-)
 
 console.log("errors reach the user instead of vanishing")
 const failed = await run("tts-test", "")
