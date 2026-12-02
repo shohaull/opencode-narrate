@@ -158,7 +158,7 @@ class Worker:
                     ):
                         break
                 if got_audio:
-                    emit({"id": req_id, "done": True, "warm": was_warm})
+                    emit({"id": req_id, "done": True})
                     return
                 raise RuntimeError("edge-tts closed before sending audio")
             except Exception as err:
